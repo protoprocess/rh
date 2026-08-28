@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Paie PP</title>
 <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/tabler-icons/2.44.0/iconfont/tabler-icons.min.css">
-<script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/exceljs/4.4.0/exceljs.min.js"></script>
 <style>
 :root{
   --bg:#0a0c12; --surface:#1a2030; --surface2:#161b27; --border:#262e42; --border2:#333d55;
@@ -112,7 +112,7 @@ td.num{font-family:var(--mono);text-align:right;white-space:nowrap}
 </main>
 
 <script>
-const APP_VERSION = "1.4";
+const APP_VERSION = "2.0";
 const APP_DATE = "28/08/2026";
 const BASE = "https://protoprocess.app.n8n.cloud/webhook";
 const URL_MOIS = BASE + "/paie-mois";
@@ -543,41 +543,161 @@ async function controler(){
 
 /* ---------- génération du fichier cabinet ---------- */
 
+/* Construit le classeur du cabinet social. Identique dans l'appli et dans ce test. */
+function construireClasseur(ExcelJS, d, LIBELLE_TYPE, COLONNE_CABINET, texteAbsence) {
+  const ORANGE = "FFF07B1F";
+  const GRIS_ENT = "FFF1EFE8";
+  const GRIS_ALT = "FFFAF9F6";
+  const TRAIT = "FFBFBFBF";
+
+  const wb = new ExcelJS.Workbook();
+  wb.creator = "Proto Process";
+  wb.created = new Date();
+  const ws = wb.addWorksheet("PLANING", {
+    pageSetup: { orientation: "landscape", fitToPage: true, fitToWidth: 1, fitToHeight: 0, margins: { left: 0.4, right: 0.4, top: 0.5, bottom: 0.5, header: 0.2, footer: 0.2 } },
+    views: [{ state: "frozen", ySplit: 5 }]
+  });
+
+  ws.columns = [
+    { key: "nom", width: 26 },
+    { key: "mal", width: 24 },
+    { key: "cp", width: 34 },
+    { key: "aut", width: 26 },
+    { key: "hs", width: 16 },
+    { key: "div", width: 52 }
+  ];
+
+  const p = d.mois.split("-");
+  const moisTitre = d.libelle ? (d.libelle.charAt(0).toUpperCase() + d.libelle.slice(1)) : (p[1] + "/" + p[0]);
+
+  /* Bandeau */
+  ws.mergeCells("A1:F1");
+  const t1 = ws.getCell("A1");
+  t1.value = "PROTO PROCESS";
+  t1.font = { name: "Calibri", size: 15, bold: true, color: { argb: ORANGE } };
+  t1.alignment = { vertical: "middle" };
+  ws.getRow(1).height = 24;
+
+  ws.mergeCells("A2:F2");
+  const t2 = ws.getCell("A2");
+  t2.value = "Planning salaire — " + moisTitre;
+  t2.font = { name: "Calibri", size: 11, color: { argb: "FF5F5E5A" } };
+  ws.getRow(2).height = 17;
+
+  ws.getRow(3).height = 6;
+
+  /* En-tetes sur deux lignes */
+  ws.mergeCells("A4:A5");
+  ws.mergeCells("B4:D4");
+  ws.mergeCells("E4:E5");
+  ws.mergeCells("F4:F5");
+  ws.getCell("A4").value = "NOM SALARIÉ";
+  ws.getCell("B4").value = "ABSENCES";
+  ws.getCell("E4").value = "Heures supp.";
+  ws.getCell("F4").value = "Divers";
+  ws.getCell("B5").value = "Maladie";
+  ws.getCell("C5").value = "Congés payés";
+  ws.getCell("D5").value = "Autres absences";
+
+  [4, 5].forEach(function (r) {
+    ws.getRow(r).height = r === 4 ? 20 : 18;
+    for (let c = 1; c <= 6; c++) {
+      const cell = ws.getRow(r).getCell(c);
+      cell.font = { name: "Calibri", size: 10.5, bold: true, color: { argb: "FF2C2C2A" } };
+      cell.fill = { type: "pattern", pattern: "solid", fgColor: { argb: GRIS_ENT } };
+      cell.alignment = { vertical: "middle", horizontal: c === 1 ? "left" : "center", wrapText: true };
+      cell.border = {
+        top: { style: "thin", color: { argb: TRAIT } },
+        left: { style: "thin", color: { argb: TRAIT } },
+        bottom: { style: "medium", color: { argb: ORANGE } },
+        right: { style: "thin", color: { argb: TRAIT } }
+      };
+    }
+  });
+
+  /* Lignes salaries */
+  let r = 6;
+  let alt = false;
+  d.grille.forEach(function (g) {
+    const col = { maladie: "", conges: "", autres: [], hsupp: "" };
+    if (g.hors_suivi && g.mention_cabinet) { col.maladie = g.mention_cabinet; }
+    d.absences.filter(function (a) { return a.nom_cabinet === g.nom_cabinet; }).forEach(function (a) {
+      const c = COLONNE_CABINET[a.type] || "autres";
+      const t = a.texte_cabinet || texteAbsence(a.jours);
+      if (c === "maladie") { col.maladie = t; }
+      else if (c === "conges") { col.conges = t; }
+      else if (c === "hsupp") { col.hsupp = t; }
+      else { col.autres.push(LIBELLE_TYPE[a.type] + " : " + t); }
+    });
+    const divers = (g.regularisations || []).map(function (x) { return x.texte; }).join("\n");
+
+    const row = ws.getRow(r);
+    row.getCell(1).value = g.nom_cabinet;
+    row.getCell(2).value = col.maladie;
+    row.getCell(3).value = col.conges;
+    row.getCell(4).value = col.autres.join("\n");
+    row.getCell(5).value = col.hsupp;
+    row.getCell(6).value = divers;
+
+    const longueurMax = Math.max(
+      String(col.maladie).length / 22,
+      String(col.conges).length / 32,
+      col.autres.join("\n").length / 24,
+      divers.length / 48
+    );
+    row.height = Math.max(18, Math.min(64, Math.ceil(longueurMax) * 14 + 4));
+
+    for (let c = 1; c <= 6; c++) {
+      const cell = row.getCell(c);
+      cell.font = { name: "Calibri", size: 10.5, bold: c === 1, color: { argb: "FF2C2C2A" } };
+      cell.alignment = { vertical: "middle", wrapText: true, horizontal: "left" };
+      if (alt) { cell.fill = { type: "pattern", pattern: "solid", fgColor: { argb: GRIS_ALT } }; }
+      cell.border = {
+        top: { style: "hair", color: { argb: TRAIT } },
+        left: { style: "thin", color: { argb: TRAIT } },
+        bottom: { style: "hair", color: { argb: TRAIT } },
+        right: { style: "thin", color: { argb: TRAIT } }
+      };
+      if (c === 6 && divers) { cell.font = { name: "Calibri", size: 9.5, italic: true, color: { argb: "FF854F0B" } }; }
+      if (c === 2 && g.hors_suivi) { cell.font = { name: "Calibri", size: 10, italic: true, color: { argb: "FF5F5E5A" } }; }
+    }
+    alt = !alt;
+    r++;
+  });
+
+  /* Pied */
+  const rp = r + 1;
+  ws.mergeCells("A" + rp + ":F" + rp);
+  const pied = ws.getCell("A" + rp);
+  pied.value = "Établi le " + new Date().toLocaleDateString("fr-FR") + (d.mois_complet ? "" : " — mois arrêté au " + d.date_arret.split("-").reverse().join("/"));
+  pied.font = { name: "Calibri", size: 9, italic: true, color: { argb: "FF888780" } };
+
+  return wb;
+}
+
+
 async function generer(){
   viderMessages();
   const d = DONNEES;
   const btn = el("btnGenerer");
   btn.disabled = true;
 
-  const lignes = [];
-  lignes.push(["PROTO PROCESS", "", "", "", "", ""]);
-  lignes.push(["NOM SALARIE", "ABSENCES", "", "", "Heures Supp", "Divers"]);
-  lignes.push(["", "Maladie", "Congés payés", "Autres absences", "Autres absences", ""]);
-
-  d.grille.forEach(function(g){
-    const col = { maladie:"", conges:"", autres:[], hsupp:"" };
-    if(g.hors_suivi && g.mention_cabinet){ col.maladie = g.mention_cabinet; }
-    d.absences.filter(function(a){ return a.nom_cabinet === g.nom_cabinet; }).forEach(function(a){
-      const c = COLONNE_CABINET[a.type] || "autres";
-      const t = a.texte_cabinet || texteAbsence(a.jours);
-      if(c === "maladie") col.maladie = t;
-      else if(c === "conges") col.conges = t;
-      else if(c === "hsupp") col.hsupp = t;
-      else col.autres.push(LIBELLE_TYPE[a.type] + " : " + t);
-    });
-    const divers = (g.regularisations || []).map(function(r){ return r.texte; }).join(" / ");
-    lignes.push([g.nom_cabinet, col.maladie, col.conges, col.autres.join(" / "), col.hsupp, divers]);
-  });
-
-  const ws = XLSX.utils.aoa_to_sheet(lignes);
-  ws["!cols"] = [{wch:26},{wch:26},{wch:30},{wch:30},{wch:16},{wch:60}];
-  ws["!merges"] = [{s:{r:1,c:1},e:{r:1,c:3}}];
-  const wb = XLSX.utils.book_new();
-  XLSX.utils.book_append_sheet(wb, ws, "PLANING");
-
   const p = d.mois.split("-");
   const nom = "Planning_salaire_" + p[1] + "-" + p[0].slice(2) + ".xlsx";
-  XLSX.writeFile(wb, nom);
+
+  try {
+    const wb = construireClasseur(ExcelJS, d, LIBELLE_TYPE, COLONNE_CABINET, texteAbsence);
+    const tampon = await wb.xlsx.writeBuffer();
+    const lien = document.createElement("a");
+    lien.href = URL.createObjectURL(new Blob([tampon], { type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" }));
+    lien.download = nom;
+    lien.click();
+    URL.revokeObjectURL(lien.href);
+  } catch(e){
+    btn.disabled = false;
+    message("<b>La génération du fichier a échoué.</b> Rien n'a été clôturé.<br>" + e.message, "err");
+    return;
+  }
 
   const idsRegul = [];
   d.grille.forEach(function(g){ (g.regularisations || []).forEach(function(r){ idsRegul.push(r.id); }); });
