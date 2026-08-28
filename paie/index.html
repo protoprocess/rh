@@ -70,6 +70,9 @@ td.num{font-family:var(--mono);text-align:right;white-space:nowrap}
 .msgbox.info{background:var(--blue-bg);color:var(--blue);border:1px solid var(--border)}
 .empty{color:var(--text3);font-size:12px;padding:14px 0}
 .mini{font-size:11px;color:var(--text3);margin-top:4px}
+.acces{display:none;margin-bottom:14px;padding:12px 14px;background:var(--surface2);border:1px solid var(--border);border-left:3px solid var(--amber-badge);border-radius:0}
+.acces.visible{display:block}
+.acces p{margin:0 0 9px;color:var(--amber);font-size:12.5px}
 </style>
 </head>
 <body>
@@ -94,6 +97,13 @@ td.num{font-family:var(--mono);text-align:right;white-space:nowrap}
     <button class="btn-p" id="btnGenerer" disabled><i class="ti ti-file-download"></i> Générer le fichier cabinet</button>
   </div>
 
+  <div class="acces" id="acces">
+    <p>Code d'accès requis. C'est le même que pour vos autres applications Proto Process.</p>
+    <div style="display:flex;gap:8px;align-items:center">
+      <input type="password" id="code" placeholder="Code d'accès" style="width:240px" autocomplete="off">
+      <button class="btn-p" id="btnCode">Valider</button>
+    </div>
+  </div>
   <div id="messages"></div>
   <div id="cards" class="cards" style="display:none"></div>
 
@@ -102,13 +112,19 @@ td.num{font-family:var(--mono);text-align:right;white-space:nowrap}
 </main>
 
 <script>
-const APP_VERSION = "1.0";
+const APP_VERSION = "1.1";
 const APP_DATE = "28/08/2026";
 const BASE = "https://protoprocess.app.n8n.cloud/webhook";
 const URL_MOIS = BASE + "/paie-mois";
 const URL_ACTION = BASE + "/paie-action";
 const URL_CONTROLE = BASE + "/paie-controle-theorique";
 const URL_CLOTURE = BASE + "/paie-cloture";
+
+const CLE_ACCES = "pp_access_code";
+const HDR_ACCES = "X-PP-Auth";
+function codeAcces(){ try { return localStorage.getItem(CLE_ACCES) || ""; } catch(e){ return ""; } }
+function poserCode(v){ try { localStorage.setItem(CLE_ACCES, v); } catch(e){} }
+function retirerCode(){ try { localStorage.removeItem(CLE_ACCES); } catch(e){} }
 
 const MOIS_FR = ["janvier","février","mars","avril","mai","juin","juillet","août","septembre","octobre","novembre","décembre"];
 const TYPES_CONGE = ["Paid Time Off","Sick Time Off","Unpaid","Compensatory Days","Extra Hours"];
@@ -143,14 +159,20 @@ function message(txt, type){
   el("messages").appendChild(d);
 }
 function viderMessages(){ el("messages").innerHTML = ""; }
+function demanderCode(){ el("acces").classList.add("visible"); el("code").focus(); }
 
 async function appel(url, corps){
+  const cle = codeAcces();
+  if(!cle){ demanderCode(); throw new Error("ACCES"); }
   let rep;
   try {
-    rep = await fetch(url, { method:"POST", headers:{"Content-Type":"application/json"}, body: JSON.stringify(corps) });
+    const entetes = { "Content-Type":"application/json" };
+    entetes[HDR_ACCES] = cle;
+    rep = await fetch(url, { method:"POST", headers: entetes, body: JSON.stringify(corps) });
   } catch(e){
     throw new Error("Impossible de joindre n8n (" + url + "). Vérifiez votre connexion. Détail : " + e.message);
   }
+  if(rep.status === 401 || rep.status === 403){ retirerCode(); demanderCode(); throw new Error("ACCES"); }
   const brut = await rep.text();
   if(!rep.ok){
     throw new Error("n8n a répondu " + rep.status + " sur " + url + ". Réponse : " + brut.slice(0,400));
@@ -176,7 +198,7 @@ async function charger(){
     afficher();
   } catch(e){
     el("zoneAnomalies").innerHTML = "";
-    message("<b>Échec du chargement.</b><br>" + e.message, "err");
+    if(e.message !== "ACCES") message("<b>Échec du chargement.</b><br>" + e.message, "err");
   } finally {
     el("btnCharger").disabled = false;
   }
@@ -433,7 +455,7 @@ async function controler(){
     }
     if(DONNEES) charger();
   } catch(e){
-    message("<b>Le contrôle a échoué.</b><br>" + e.message, "err");
+    if(e.message !== "ACCES") message("<b>Le contrôle a échoué.</b><br>" + e.message, "err");
   } finally {
     btn.disabled = false;
   }
@@ -503,6 +525,16 @@ async function generer(){
   const n = new Date();
   el("mois").value = n.getFullYear() + "-" + String(n.getMonth()+1).padStart(2,"0");
   el("arret").value = n.toISOString().slice(0,10);
+  el("btnCode").onclick = function(){
+    const v = el("code").value.trim();
+    if(!v) return;
+    poserCode(v);
+    el("code").value = "";
+    el("acces").classList.remove("visible");
+    charger();
+  };
+  el("code").addEventListener("keydown", function(e){ if(e.key === "Enter") el("btnCode").click(); });
+  if(!codeAcces()) demanderCode();
   el("btnCharger").onclick = charger;
   el("btnControle").onclick = controler;
   el("btnGenerer").onclick = generer;
