@@ -543,12 +543,12 @@ async function controler(){
 
 /* ---------- génération du fichier cabinet ---------- */
 
-/* Construit le classeur du cabinet social. Identique dans l'appli et dans ce test. */
 function construireClasseur(ExcelJS, d, LIBELLE_TYPE, COLONNE_CABINET, texteAbsence) {
   const ORANGE = "FFF07B1F";
   const GRIS_ENT = "FFF1EFE8";
   const GRIS_ALT = "FFFAF9F6";
   const TRAIT = "FFBFBFBF";
+  const HAUTEUR_LIGNE = 31.2; /* 1,1 cm */
 
   const wb = new ExcelJS.Workbook();
   wb.creator = "Proto Process";
@@ -600,17 +600,17 @@ function construireClasseur(ExcelJS, d, LIBELLE_TYPE, COLONNE_CABINET, texteAbse
   ws.getCell("D5").value = "Autres absences";
 
   [4, 5].forEach(function (r) {
-    ws.getRow(r).height = r === 4 ? 20 : 18;
+    ws.getRow(r).height = HAUTEUR_LIGNE;
     for (let c = 1; c <= 6; c++) {
       const cell = ws.getRow(r).getCell(c);
       cell.font = { name: "Calibri", size: 10.5, bold: true, color: { argb: "FF2C2C2A" } };
       cell.fill = { type: "pattern", pattern: "solid", fgColor: { argb: GRIS_ENT } };
       cell.alignment = { vertical: "middle", horizontal: c === 1 ? "left" : "center", wrapText: true };
       cell.border = {
-        top: { style: "thin", color: { argb: TRAIT } },
-        left: { style: "thin", color: { argb: TRAIT } },
-        bottom: { style: "medium", color: { argb: ORANGE } },
-        right: { style: "thin", color: { argb: TRAIT } }
+        top: { style: "thin", color: { argb: "FF000000" } },
+        left: { style: "thin", color: { argb: "FF000000" } },
+        bottom: { style: "thin", color: { argb: "FF000000" } },
+        right: { style: "thin", color: { argb: "FF000000" } }
       };
     }
   });
@@ -639,24 +639,18 @@ function construireClasseur(ExcelJS, d, LIBELLE_TYPE, COLONNE_CABINET, texteAbse
     row.getCell(5).value = col.hsupp;
     row.getCell(6).value = divers;
 
-    const longueurMax = Math.max(
-      String(col.maladie).length / 22,
-      String(col.conges).length / 32,
-      col.autres.join("\n").length / 24,
-      divers.length / 48
-    );
-    row.height = Math.max(18, Math.min(64, Math.ceil(longueurMax) * 14 + 4));
+    row.height = HAUTEUR_LIGNE;
 
     for (let c = 1; c <= 6; c++) {
       const cell = row.getCell(c);
       cell.font = { name: "Calibri", size: 10.5, bold: c === 1, color: { argb: "FF2C2C2A" } };
       cell.alignment = { vertical: "middle", wrapText: true, horizontal: "left" };
-      if (alt) { cell.fill = { type: "pattern", pattern: "solid", fgColor: { argb: GRIS_ALT } }; }
+      cell.fill = { type: "pattern", pattern: "solid", fgColor: { argb: alt ? GRIS_ALT : "FFFFFFFF" } };
       cell.border = {
-        top: { style: "hair", color: { argb: TRAIT } },
-        left: { style: "thin", color: { argb: TRAIT } },
-        bottom: { style: "hair", color: { argb: TRAIT } },
-        right: { style: "thin", color: { argb: TRAIT } }
+        top: { style: "thin", color: { argb: "FF000000" } },
+        left: { style: "thin", color: { argb: "FF000000" } },
+        bottom: { style: "thin", color: { argb: "FF000000" } },
+        right: { style: "thin", color: { argb: "FF000000" } }
       };
       if (c === 6 && divers) { cell.font = { name: "Calibri", size: 9.5, italic: true, color: { argb: "FF854F0B" } }; }
       if (c === 2 && g.hors_suivi) { cell.font = { name: "Calibri", size: 10, italic: true, color: { argb: "FF5F5E5A" } }; }
