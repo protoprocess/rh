@@ -112,7 +112,7 @@ td.num{font-family:var(--mono);text-align:right;white-space:nowrap}
 </main>
 
 <script>
-const APP_VERSION = "1.2";
+const APP_VERSION = "1.3";
 const APP_DATE = "28/08/2026";
 const BASE = "https://protoprocess.app.n8n.cloud/webhook";
 const URL_MOIS = BASE + "/paie-mois";
@@ -266,6 +266,8 @@ function afficherAnomalies(){
   d.anomalies.forEach(function(a, i){
     const bC = el("corr" + i);
     if(bC) bC.onclick = function(){ corriger(a, i); };
+    const bS = el("supp" + i);
+    if(bS) bS.onclick = function(){ supprimer(a, i); };
     const bQ = el("qual" + i);
     if(bQ) bQ.onclick = function(){ qualifier(a, i); };
     const bI = el("ign" + i);
@@ -277,14 +279,23 @@ function afficherAnomalies(){
 
 function actions(a, i){
   let h = "";
-  if(a.type === "sortie_oubliee" && a.proposition){
-    h += '<span class="prop">→ sortie ' + a.proposition.check_out_local + ' (' + a.proposition.total_apres.toFixed(2) + ' h)</span>';
-    h += '<button class="btn-p" id="corr' + i + '"><i class="ti ti-check"></i> Corriger dans Odoo</button>';
+  const p = a.proposition;
+  if(a.type === "sortie_oubliee" && p){
+    if(p.mode === "supprimer"){
+      h += '<span class="prop">→ supprimer ' + p.entree + '→' + (p.sortie || "?") + ' · journée ' + p.total_apres.toFixed(2) + ' h</span>';
+      h += '<button class="btn-p" id="supp' + i + '"><i class="ti ti-trash"></i> Supprimer ce pointage</button>';
+    } else {
+      h += '<span class="prop">→ sortie ' + p.check_out_local + ' · journée ' + p.total_apres.toFixed(2) + ' h</span>';
+      h += '<button class="btn-p" id="corr' + i + '"><i class="ti ti-check"></i> Corriger la sortie</button>';
+    }
   }
   if(a.type === "non_qualifie" || a.type === "journee_courte" || a.type === "absence_prolongee" || a.type === "pointage_ouvert"){
     h += '<select id="typ' + i + '">' + TYPES_CONGE.map(function(t){
       return '<option value="' + t + '">' + LIBELLE_TYPE[t] + '</option>';
     }).join("") + '</select>';
+    if(a.type !== "absence_prolongee"){
+      h += '<select id="dur' + i + '"><option value="jour">Journée</option><option value="am">Demi-journée matin</option><option value="pm">Demi-journée après-midi</option></select>';
+    }
     h += '<button class="btn-p" id="qual' + i + '"><i class="ti ti-plus"></i> Créer dans Odoo</button>';
   }
   if(a.type === "absence_prolongee"){
@@ -319,7 +330,33 @@ async function corriger(a, i){
     message("Odoo modifié : " + r.resultat + ". Rechargez pour voir le nouveau total.", "ok");
   } catch(e){
     btn.disabled = false; btn.innerHTML = '<i class="ti ti-check"></i> Corriger dans Odoo';
-    message("<b>La correction a échoué.</b> Odoo n'a pas été modifié.<br>" + e.message, "err");
+    if(e.message !== "ACCES") message("<b>La correction a échoué.</b> Odoo n'a pas été modifié.<br>" + e.message, "err");
+  }
+}
+
+async function supprimer(a, i){
+  const btn = el("supp" + i);
+  const p = a.proposition;
+  btn.disabled = true; btn.textContent = "…";
+  try {
+    const r = await appel(URL_ACTION, {
+      action: "supprimer_pointage",
+      mois: DONNEES.mois,
+      nom_cabinet: a.nom,
+      employee_id: a.employee_id,
+      jour: a.jour,
+      attendance_id: p.attendance_id,
+      check_in_avant: p.entree,
+      check_out_avant: p.sortie,
+      heures_avant: a.heures,
+      heures_apres: p.total_apres,
+      motif: "Pointage parasite supprimé depuis Paie PP (" + p.explication + ")"
+    });
+    verrouiller(i, r.resultat);
+    message("Odoo modifié : " + r.resultat + ". Rechargez pour voir le nouveau total.", "ok");
+  } catch(e){
+    btn.disabled = false; btn.innerHTML = '<i class="ti ti-trash"></i> Supprimer ce pointage';
+    if(e.message !== "ACCES") message("<b>La suppression a échoué.</b> Odoo n'a pas été modifié.<br>" + e.message, "err");
   }
 }
 
@@ -337,13 +374,15 @@ async function qualifier(a, i){
       type_conge: type,
       motif: "Absence qualifiée depuis Paie PP"
     };
+    const selDur = el("dur" + i);
+    if(selDur && selDur.value !== "jour"){ corps.demi_journee = true; corps.periode = selDur.value; }
     if(a.jour_fin) corps.jour_fin = a.jour_fin;
     const r = await appel(URL_ACTION, corps);
     verrouiller(i, r.resultat);
     message("Odoo modifié : " + r.resultat + ". Rechargez pour mettre la grille à jour.", "ok");
   } catch(e){
     btn.disabled = false; btn.innerHTML = '<i class="ti ti-plus"></i> Créer dans Odoo';
-    message("<b>La création du congé a échoué.</b> Odoo n'a pas été modifié.<br>" + e.message, "err");
+    if(e.message !== "ACCES") message("<b>La création du congé a échoué.</b> Odoo n'a pas été modifié.<br>" + e.message, "err");
   }
 }
 
@@ -386,7 +425,7 @@ function afficherGrille(){
     } else if(g.sans_fiche_odoo){
       cel = '<span class="badge badge-warn">Pas de fiche Odoo — à saisir à la main</span>';
     } else if(abs.length){
-      cel = abs.map(function(a){ return LIBELLE_TYPE[a.type] + " : " + texteAbsence(a.jours); }).join("<br>");
+      cel = abs.map(function(a){ return LIBELLE_TYPE[a.type] + " : " + (a.texte_cabinet || texteAbsence(a.jours)) + (a.deborde ? ' <span class="badge badge-info">à cheval</span>' : ""); }).join("<br>");
     } else {
       cel = '<span style="color:var(--text3)">—</span>';
     }
@@ -487,7 +526,7 @@ async function generer(){
     if(g.hors_suivi && g.mention_cabinet){ col.maladie = g.mention_cabinet; }
     d.absences.filter(function(a){ return a.nom_cabinet === g.nom_cabinet; }).forEach(function(a){
       const c = COLONNE_CABINET[a.type] || "autres";
-      const t = texteAbsence(a.jours);
+      const t = a.texte_cabinet || texteAbsence(a.jours);
       if(c === "maladie") col.maladie = t;
       else if(c === "conges") col.conges = t;
       else if(c === "hsupp") col.hsupp = t;
