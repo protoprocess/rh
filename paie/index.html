@@ -112,7 +112,7 @@ td.num{font-family:var(--mono);text-align:right;white-space:nowrap}
 </main>
 
 <script>
-const APP_VERSION = "1.1";
+const APP_VERSION = "1.2";
 const APP_DATE = "28/08/2026";
 const BASE = "https://protoprocess.app.n8n.cloud/webhook";
 const URL_MOIS = BASE + "/paie-mois";
@@ -217,8 +217,16 @@ function afficher(){
   if(d.jours_feries.length){
     message("Jour" + (d.jours_feries.length>1?"s":"") + " férié" + (d.jours_feries.length>1?"s":"") + " exclu" + (d.jours_feries.length>1?"s":"") + " du calcul : " + d.jours_feries.map(jjmmaa).join(", ") + ".", "info");
   }
-  if(!d.mois_complet){
-    message("<b>Mois incomplet.</b> Arrêté au " + jjmmaa(d.date_arret) + ". Les jours ouvrés suivants sont comptés à 7 h théoriques : " + d.jours_apres_arret.map(jjmmaa).join(", ") + ". Ils seront confrontés au réel le mois prochain.", "info");
+  if(d.jour_en_cours){
+    let h = "<b>Journée en cours — " + jjmmaa(d.jour_en_cours) + ".</b> Elle n'est pas terminée, elle n'est donc pas comptée sur les pointages partiels.<br>";
+    h += "Comptés 7 h (ont pointé ce matin) : " + (d.presents_jour_en_cours.length ? d.presents_jour_en_cours.join(", ") : "personne") + ".";
+    if(d.absents_jour_en_cours.length){
+      h += "<br>Comptés 0 h (aucun pointage à cette heure) : <b>" + d.absents_jour_en_cours.join(", ") + "</b>. Vérifiez avant de générer.";
+    }
+    message(h, "info");
+  }
+  if(d.jours_apres_arret.length){
+    message("<b>Jours à venir comptés à 7 h théoriques :</b> " + d.jours_apres_arret.map(jjmmaa).join(", ") + ". Ils seront confrontés au réel le mois prochain.", "info");
   }
 
   afficherAnomalies();
@@ -367,7 +375,7 @@ function passerAbsenceLongue(a){
 function afficherGrille(){
   const d = DONNEES;
   let h = '<h2>Récapitulatif par salarié</h2><table><thead><tr>';
-  h += '<th>Salarié</th><th style="text-align:right">Heures</th><th style="text-align:right">dont théoriques</th><th style="text-align:right">Jours</th><th>Absences du mois</th><th>Divers</th>';
+  h += '<th>Salarié</th><th style="text-align:right">Heures</th><th style="text-align:right">dont estimées</th><th style="text-align:right">Jours</th><th>Absences du mois</th><th>Divers</th>';
   h += '</tr></thead><tbody>';
 
   d.grille.forEach(function(g){
