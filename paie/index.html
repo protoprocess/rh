@@ -112,7 +112,7 @@ td.num{font-family:var(--mono);text-align:right;white-space:nowrap}
 </main>
 
 <script>
-const APP_VERSION = "2.1";
+const APP_VERSION = "2.2";
 const APP_DATE = "28/09/2026";
 const BASE = "https://protoprocess.app.n8n.cloud/webhook";
 const URL_MOIS = BASE + "/paie-mois";
@@ -385,11 +385,14 @@ async function validerHeuresSupp(a, i){
   btn.disabled = true; btn.textContent = "…";
   try {
     await appel(URL_ACTION, {
-      action: "qualifier",
+      action: "valider_heures_supp",
       mois: DONNEES.mois,
       nom_cabinet: a.nom,
       employee_id: a.employee_id,
       jour: a.jour,
+      heures_supp: p.heures_supp,
+      total_constate: p.total_constate,
+      sortie: p.sortie,
       motif: "Heures supplémentaires validées : " + p.total_constate.toFixed(2) + " h pointées, soit +" + p.heures_supp.toFixed(2) + " h. Sortie à " + p.sortie + ", Odoo inchangé."
     });
     verrouiller(i, "+" + p.heures_supp.toFixed(2) + " h validées");
@@ -480,7 +483,7 @@ function passerAbsenceLongue(a){
 function afficherGrille(){
   const d = DONNEES;
   let h = '<h2>Récapitulatif par salarié</h2><table><thead><tr>';
-  h += '<th>Salarié</th><th style="text-align:right">Heures</th><th style="text-align:right">dont estimées</th><th style="text-align:right">Jours</th><th style="text-align:right">Formation</th><th>Absences du mois</th><th>Divers</th>';
+  h += '<th>Salarié</th><th style="text-align:right">Heures</th><th style="text-align:right">dont estimées</th><th style="text-align:right">Jours</th><th style="text-align:right">Formation</th><th style="text-align:right">Heures supp.</th><th>Absences du mois</th><th>Divers</th>';
   h += '</tr></thead><tbody>';
 
   d.grille.forEach(function(g){
@@ -505,6 +508,7 @@ function afficherGrille(){
     h += '<td class="num' + (g.heures_theoriques > 0 ? ' theo' : '') + '">' + (g.heures_theoriques > 0 ? g.heures_theoriques.toFixed(2) : "—") + '</td>';
     h += '<td class="num">' + (g.hors_suivi || g.sans_fiche_odoo ? "—" : g.nb_jours_travailles) + '</td>';
     h += '<td class="num">' + (g.alternance ? g.nb_jours_formation : "—") + '</td>';
+    h += '<td class="num">' + (g.heures_supp ? '+' + g.heures_supp.toFixed(2) : "—") + '</td>';
     h += '<td>' + cel + '</td>';
     h += '<td style="font-size:11px;line-height:1.6">' + divers + '</td>';
     h += '</tr>';
@@ -655,6 +659,7 @@ function construireClasseur(ExcelJS, d, LIBELLE_TYPE, COLONNE_CABINET, texteAbse
   d.grille.forEach(function (g) {
     const col = { maladie: "", conges: "", autres: [], hsupp: "" };
     if (g.hors_suivi && g.mention_cabinet) { col.maladie = g.mention_cabinet; }
+    if (g.texte_heures_supp) { col.hsupp = g.texte_heures_supp; }
     d.absences.filter(function (a) { return a.nom_cabinet === g.nom_cabinet; }).forEach(function (a) {
       const c = COLONNE_CABINET[a.type] || "autres";
       const t = a.texte_cabinet || texteAbsence(a.jours);
