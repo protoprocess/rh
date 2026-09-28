@@ -112,8 +112,8 @@ td.num{font-family:var(--mono);text-align:right;white-space:nowrap}
 </main>
 
 <script>
-const APP_VERSION = "2.0";
-const APP_DATE = "28/08/2026";
+const APP_VERSION = "2.1";
+const APP_DATE = "28/09/2026";
 const BASE = "https://protoprocess.app.n8n.cloud/webhook";
 const URL_MOIS = BASE + "/paie-mois";
 const URL_ACTION = BASE + "/paie-action";
@@ -225,6 +225,9 @@ function afficher(){
     }
     message(h, "info");
   }
+  if(d.alertes_calendrier && d.alertes_calendrier.length){
+    message("<b>Calendrier d'alternance incomplet</b> pour : " + d.alertes_calendrier.join(", ") + ". Les jours non couverts sont ignorés, ni comptés ni contrôlés. Signalez-le pour que je charge la suite.", "err");
+  }
   if(d.jours_apres_arret.length){
     message("<b>Jours à venir comptés à 7 h théoriques :</b> " + d.jours_apres_arret.map(jjmmaa).join(", ") + ". Ils seront confrontés au réel le mois prochain.", "info");
   }
@@ -270,6 +273,8 @@ function afficherAnomalies(){
     if(bS) bS.onclick = function(){ supprimer(a, i); };
     const bN = el("crea" + i);
     if(bN) bN.onclick = function(){ completer(a, i); };
+    const bH = el("hsup" + i);
+    if(bH) bH.onclick = function(){ validerHeuresSupp(a, i); };
     const bQ = el("qual" + i);
     if(bQ) bQ.onclick = function(){ qualifier(a, i); };
     const bI = el("ign" + i);
@@ -282,6 +287,10 @@ function afficherAnomalies(){
 function actions(a, i){
   let h = "";
   const p = a.proposition;
+  if(a.type === "heures_supp" && p){
+    h += '<span class="prop" style="color:var(--pp-blue)">+' + p.heures_supp.toFixed(2) + ' h au-delà de 7 h · sortie ' + p.sortie + '</span>';
+    h += '<button class="btn-p" id="hsup' + i + '"><i class="ti ti-clock-plus"></i> Valider les heures supp.</button>';
+  }
   if(a.type === "sortie_oubliee" && p){
     if(p.mode === "supprimer"){
       h += '<span class="prop">→ supprimer ' + p.entree + '→' + (p.sortie || "?") + ' · journée ' + p.total_apres.toFixed(2) + ' h</span>';
@@ -328,6 +337,8 @@ async function corriger(a, i){
       jour: a.jour,
       attendance_id: a.proposition.attendance_id,
       check_out_utc: a.proposition.check_out_utc,
+      check_out_avant_utc: a.proposition.sortie_utc,
+      check_out_avant: a.proposition.sortie,
       heures_avant: a.heures,
       heures_apres: a.proposition.total_apres,
       motif: "Sortie non pointée, corrigée depuis Paie PP"
@@ -354,6 +365,8 @@ async function supprimer(a, i){
       attendance_id: p.attendance_id,
       check_in_avant: p.entree,
       check_out_avant: p.sortie,
+      check_in_avant_utc: p.entree_utc,
+      check_out_avant_utc: p.sortie_utc,
       heures_avant: a.heures,
       heures_apres: p.total_apres,
       motif: "Pointage parasite supprimé depuis Paie PP (" + p.explication + ")"
@@ -363,6 +376,26 @@ async function supprimer(a, i){
   } catch(e){
     btn.disabled = false; btn.innerHTML = '<i class="ti ti-trash"></i> Supprimer ce pointage';
     if(e.message !== "ACCES") message("<b>La suppression a échoué.</b> Odoo n'a pas été modifié.<br>" + e.message, "err");
+  }
+}
+
+async function validerHeuresSupp(a, i){
+  const btn = el("hsup" + i);
+  const p = a.proposition;
+  btn.disabled = true; btn.textContent = "…";
+  try {
+    await appel(URL_ACTION, {
+      action: "qualifier",
+      mois: DONNEES.mois,
+      nom_cabinet: a.nom,
+      employee_id: a.employee_id,
+      jour: a.jour,
+      motif: "Heures supplémentaires validées : " + p.total_constate.toFixed(2) + " h pointées, soit +" + p.heures_supp.toFixed(2) + " h. Sortie à " + p.sortie + ", Odoo inchangé."
+    });
+    verrouiller(i, "+" + p.heures_supp.toFixed(2) + " h validées");
+  } catch(e){
+    btn.disabled = false; btn.innerHTML = '<i class="ti ti-clock-plus"></i> Valider les heures supp.';
+    if(e.message !== "ACCES") message("<b>L'enregistrement a échoué.</b><br>" + e.message, "err");
   }
 }
 
@@ -447,7 +480,7 @@ function passerAbsenceLongue(a){
 function afficherGrille(){
   const d = DONNEES;
   let h = '<h2>Récapitulatif par salarié</h2><table><thead><tr>';
-  h += '<th>Salarié</th><th style="text-align:right">Heures</th><th style="text-align:right">dont estimées</th><th style="text-align:right">Jours</th><th>Absences du mois</th><th>Divers</th>';
+  h += '<th>Salarié</th><th style="text-align:right">Heures</th><th style="text-align:right">dont estimées</th><th style="text-align:right">Jours</th><th style="text-align:right">Formation</th><th>Absences du mois</th><th>Divers</th>';
   h += '</tr></thead><tbody>';
 
   d.grille.forEach(function(g){
@@ -471,6 +504,7 @@ function afficherGrille(){
     h += '<td class="num">' + (g.hors_suivi || g.sans_fiche_odoo ? "—" : g.total_heures.toFixed(2)) + '</td>';
     h += '<td class="num' + (g.heures_theoriques > 0 ? ' theo' : '') + '">' + (g.heures_theoriques > 0 ? g.heures_theoriques.toFixed(2) : "—") + '</td>';
     h += '<td class="num">' + (g.hors_suivi || g.sans_fiche_odoo ? "—" : g.nb_jours_travailles) + '</td>';
+    h += '<td class="num">' + (g.alternance ? g.nb_jours_formation : "—") + '</td>';
     h += '<td>' + cel + '</td>';
     h += '<td style="font-size:11px;line-height:1.6">' + divers + '</td>';
     h += '</tr>';
