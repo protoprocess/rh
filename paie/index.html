@@ -112,8 +112,8 @@ td.num{font-family:var(--mono);text-align:right;white-space:nowrap}
 </main>
 
 <script>
-const APP_VERSION = "2.2";
-const APP_DATE = "28/09/2026";
+const APP_VERSION = "2.3";
+const APP_DATE = "27/11/2026";
 const BASE = "https://protoprocess.app.n8n.cloud/webhook";
 const URL_MOIS = BASE + "/paie-mois";
 const URL_ACTION = BASE + "/paie-action";
@@ -175,6 +175,9 @@ async function appel(url, corps){
   if(rep.status === 401 || rep.status === 403){ retirerCode(); demanderCode(); throw new Error("ACCES"); }
   const brut = await rep.text();
   if(!rep.ok){
+    let lisible = null;
+    try { const j = JSON.parse(brut); if(j && j.ok === false && j.message) lisible = j.message; } catch(e){}
+    if(lisible) throw new Error("Odoo a refusé : " + lisible);
     throw new Error("n8n a répondu " + rep.status + " sur " + url + ". Réponse : " + brut.slice(0,400));
   }
   try { return JSON.parse(brut); }
@@ -301,11 +304,14 @@ function actions(a, i){
     }
   }
   if(a.type === "journee_courte" && p && p.mode === "creer_pointage"){
-    h += '<span class="prop">→ ajouter ' + p.entree + '→' + p.sortie + ' · journée ' + p.total_apres.toFixed(2) + ' h</span>';
+    const blocs = p.blocs || [{ entree: p.entree, sortie: p.sortie }];
+    h += '<span class="prop">→ ajouter ' + blocs.map(function(b){ return b.entree + '→' + b.sortie; }).join(' + ') + ' · journée ' + p.total_apres.toFixed(2) + ' h</span>';
     h += '<button class="btn-p" id="crea' + i + '"><i class="ti ti-plus"></i> Compléter la journée</button>';
   }
   if(a.type === "non_qualifie" || a.type === "journee_courte" || a.type === "absence_prolongee" || a.type === "pointage_ouvert"){
-    h += '<select id="typ' + i + '">' + TYPES_CONGE.map(function(t){
+    const oubli = (a.type === "non_qualifie" && p && p.mode === "oubli")
+      ? '<option value="OUBLI">Oubli de pointage (' + p.am.entree + '-' + p.am.sortie + ' / ' + p.pm.entree + '-' + p.pm.sortie + ')</option>' : '';
+    h += '<select id="typ' + i + '">' + oubli + TYPES_CONGE.map(function(t){
       return '<option value="' + t + '">' + LIBELLE_TYPE[t] + '</option>';
     }).join("") + '</select>';
     if(a.type !== "absence_prolongee"){
@@ -402,36 +408,74 @@ async function validerHeuresSupp(a, i){
   }
 }
 
+/* Crée un ou plusieurs pointages, l'un après l'autre. Si un bloc échoue après qu'un autre a réussi,
+   l'erreur dit lesquels sont déjà dans Odoo. */
+async function creerBlocs(a, blocs, heuresApres, motif){
+  const faits = [];
+  for(const b of blocs){
+    try {
+      const r = await appel(URL_ACTION, {
+        action: "creer_pointage",
+        mois: DONNEES.mois,
+        nom_cabinet: a.nom,
+        employee_id: a.employee_id,
+        jour: a.jour,
+        check_in_utc: b.check_in_utc,
+        check_out_utc: b.check_out_utc,
+        entree_locale: b.entree,
+        sortie_locale: b.sortie,
+        heures_avant: a.heures,
+        heures_apres: heuresApres,
+        motif: motif
+      });
+      faits.push(r.resultat);
+    } catch(e){
+      if(faits.length && e.message !== "ACCES"){
+        e.message = "Déjà créé dans Odoo : " + faits.join(", ") + ". Échec sur " + b.entree + "→" + b.sortie + " : " + e.message;
+        e.partiel = true;
+      }
+      throw e;
+    }
+  }
+  return faits.join(" + ");
+}
+
 async function completer(a, i){
   const btn = el("crea" + i);
   const p = a.proposition;
+  const blocs = p.blocs || [{ entree: p.entree, sortie: p.sortie, check_in_utc: p.check_in_utc, check_out_utc: p.check_out_utc }];
   btn.disabled = true; btn.textContent = "…";
   try {
-    const r = await appel(URL_ACTION, {
-      action: "creer_pointage",
-      mois: DONNEES.mois,
-      nom_cabinet: a.nom,
-      employee_id: a.employee_id,
-      jour: a.jour,
-      check_in_utc: p.check_in_utc,
-      check_out_utc: p.check_out_utc,
-      entree_locale: p.entree,
-      sortie_locale: p.sortie,
-      heures_avant: a.heures,
-      heures_apres: p.total_apres,
-      motif: "Pointage manquant recréé depuis Paie PP (" + p.explication + ")"
-    });
-    verrouiller(i, r.resultat);
-    message("Odoo modifié : " + r.resultat + ". Rechargez pour voir le nouveau total.", "ok");
+    const res = await creerBlocs(a, blocs, p.total_apres, "Pointage manquant recréé depuis Paie PP (" + p.explication + ")");
+    verrouiller(i, res);
+    message("Odoo modifié : " + res + ". Rechargez pour voir le nouveau total.", "ok");
   } catch(e){
     btn.disabled = false; btn.innerHTML = '<i class="ti ti-plus"></i> Compléter la journée';
-    if(e.message !== "ACCES") message("<b>La création du pointage a échoué.</b> Odoo n'a pas été modifié.<br>" + e.message, "err");
+    if(e.message !== "ACCES") message("<b>La création du pointage a échoué.</b> " + (e.partiel ? "" : "Odoo n'a pas été modifié.") + "<br>" + e.message, "err");
+  }
+}
+
+async function oubliPointage(a, i){
+  const btn = el("qual" + i);
+  const p = a.proposition;
+  const dur = el("dur" + i) ? el("dur" + i).value : "jour";
+  const blocs = dur === "am" ? [p.am] : dur === "pm" ? [p.pm] : [p.am, p.pm];
+  let total = 0; blocs.forEach(function(b){ total += b.heures; });
+  btn.disabled = true; btn.textContent = "…";
+  try {
+    const res = await creerBlocs(a, blocs, total, "Oubli de pointage saisi depuis Paie PP (" + (dur === "jour" ? "journée" : dur === "am" ? "matin" : "après-midi") + ")");
+    verrouiller(i, res);
+    message("Odoo modifié : " + res + ". Rechargez pour mettre la grille à jour.", "ok");
+  } catch(e){
+    btn.disabled = false; btn.innerHTML = '<i class="ti ti-plus"></i> Créer dans Odoo';
+    if(e.message !== "ACCES") message("<b>La création du pointage a échoué.</b> " + (e.partiel ? "" : "Odoo n'a pas été modifié.") + "<br>" + e.message, "err");
   }
 }
 
 async function qualifier(a, i){
   const btn = el("qual" + i);
   const type = el("typ" + i).value;
+  if(type === "OUBLI") return oubliPointage(a, i);
   btn.disabled = true; btn.textContent = "…";
   try {
     const corps = {
